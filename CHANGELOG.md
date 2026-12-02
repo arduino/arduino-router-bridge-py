@@ -7,6 +7,13 @@ from [Conventional Commits](https://www.conventionalcommits.org/); earlier entri
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). This project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.3](https://github.com/arduino/arduino-router-bridge-py/compare/v0.5.2...v0.5.3) (2026-12-02)
+
+
+### Fixed
+
+* raise ConnectionError from call() when the router is unreachable ([#47](https://github.com/arduino/arduino-router-bridge-py/issues/47)) ([6e95e90](https://github.com/arduino/arduino-router-bridge-py/commit/6e95e903c2e376eab1f9f60e1095bd0de229c03d))
+
 ## [0.5.2](https://github.com/arduino/arduino-router-bridge-py/compare/v0.5.1...v0.5.2) (2026-11-04)
 
 
