@@ -39,7 +39,7 @@ class TestCoreFeatures(UnitTest):
         client.notify("test_notify", 1, "hello")
 
         expected_packed_data = msgpack.packb([2, "test_notify", [1, "hello"]])
-        client._send_bytes.assert_called_once_with(expected_packed_data, wait_for_connection=False)
+        client._send_bytes.assert_called_once_with(expected_packed_data)  # Never waits for a connection
 
     def test_notify_does_not_block_when_disconnected(self):
         """notify returns immediately and drops the message when the router is not connected."""
@@ -77,15 +77,35 @@ class TestCoreFeatures(UnitTest):
         with self.assertRaises(TimeoutError):
             client.call("test_timeout", timeout=0.1)
 
-    def test_call_send_failure_raises_runtime_error(self):
-        """A call whose request cannot be sent fails immediately and leaks no pending entry."""
+    def test_call_while_disconnected_raises_connection_error_within_timeout(self):
+        """A call the router never receives fails with ConnectionError once its timeout expires, leaking no pending entry."""
         client = self.make_connection()
-        client._send_bytes = MagicMock(side_effect=ConnectionError("Not connected to router, send failed."))
+
+        start = time.monotonic()
+        with self.assertRaises(ConnectionError) as cm:
+            client.call("test_call", timeout=0.1)
+        self.assertLess(time.monotonic() - start, 1.0)  # Not the full reconnection grace period
+
+        self.assertIn("Failed to call method 'test_call': Not connected to router", str(cm.exception))
+        self.assertIsNone(client._pending.pop(client._pending._next_msgid))
+
+    def test_call_send_failure_raises_connection_error(self):
+        """A request lost to a socket error fails with ConnectionError, like a call whose connection drops."""
+        client = self.make_connection()
+        transport = self.connect_transport(client)
+        transport.send_all.side_effect = BrokenPipeError("Broken pipe")
+
+        with self.assertRaises(ConnectionError) as cm:
+            client.call("test_call", timeout=1)
+        self.assertIn("Broken pipe", str(cm.exception))
+
+    def test_call_unexpected_failure_raises_runtime_error(self):
+        """A request that cannot be packed is not a connectivity problem."""
+        client = self.make_connection()
+        self.connect_transport(client)
 
         with self.assertRaises(RuntimeError):
-            client.call("test_call", timeout=1)
-
-        self.assertIsNone(client._pending.pop(client._pending._next_msgid))
+            client.call("test_call", object(), timeout=1)
 
     def test_provide_and_unprovide(self):
         """Providing a method registers it with the router; unproviding unregisters it."""
