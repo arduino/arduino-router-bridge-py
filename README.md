@@ -51,7 +51,7 @@ Handlers can be provided before or after connecting: they are registered with th
 
 ### Errors
 
-`call()` raises `TimeoutError` when the response does not arrive in time, `ConnectionError` when the connection drops or is stopped while waiting, and `RpcError` when the peer answers with an error. `RpcError` is a `ValueError` carrying the peer's error `code` and `message`; the code tells where the error comes from:
+`call()` raises `TimeoutError` when the response does not arrive in time, `ConnectionError` when the router is not reachable or the connection drops or is stopped while waiting, and `RpcError` when the peer answers with an error. A call made while disconnected waits for a reconnection for at most 3 seconds, or less when its timeout is shorter. `RpcError` is a `ValueError` carrying the peer's error `code` and `message`; the code tells where the error comes from:
 
 ```python
 from arduino.router_bridge import Bridge, RpcError
