@@ -8,6 +8,7 @@ PendingCalls registry and a Dispatcher into the reconnect/read loops and message
 import logging
 import queue
 import threading
+import time
 
 import msgpack
 
@@ -47,6 +48,7 @@ class _BridgeConnection:
         self._transport_lock = threading.Lock()
         self._lifecycle_lock = threading.Lock()  # Serializes start()/stop()
         self._is_connected_flag = threading.Event()  # This avoids locking recv calls
+        self._connect_error = None  # Why the last connection attempt failed, reported to senders while disconnected
         self._stop_event = threading.Event()
         self._read_thread = None
 
@@ -99,7 +101,7 @@ class _BridgeConnection:
     def notify(self, method_name: str, *params):
         """Sends a notification, best-effort: never waits for a connection, dropped if disconnected."""
         try:
-            self._send_bytes(protocol.pack_notification(method_name, params), wait_for_connection=False)
+            self._send_bytes(protocol.pack_notification(method_name, params))
         except ConnectionError as e:
             logger.debug(f"Dropped notification for method '{method_name}': {e}")
         except Exception as e:
@@ -107,6 +109,7 @@ class _BridgeConnection:
 
     def call(self, method_name: str, *params, timeout: float | None = 10):
         """Calls a method and waits for its response (indefinitely if timeout is None).
+        While disconnected, waits for a reconnection within the timeout, then raises ConnectionError.
         Rejected on the dispatcher thread: the peer may be blocked waiting for the handler's
         own response, so nested calls risk deadlocks and request loops.
         """
@@ -124,16 +127,22 @@ class _BridgeConnection:
         def on_error(error):
             resp_queue.put((False, error))
 
+        deadline = None if timeout is None else time.monotonic() + timeout
+        connect_timeout = _reconnect_delay if timeout is None else min(timeout, _reconnect_delay)
         msgid = self._pending.register(on_result, on_error)
 
         try:
-            self._send_bytes(protocol.pack_request(msgid, method_name, params))
+            self._send_bytes(protocol.pack_request(msgid, method_name, params), connect_timeout=connect_timeout)
+        except ConnectionError as e:
+            self._pending.pop(msgid)
+            raise ConnectionError(f"Failed to call method '{method_name}': {e}") from e
         except Exception as e:
             self._pending.pop(msgid)
             raise RuntimeError(f"Failed to call method '{method_name}': {e}") from e
 
         try:
-            (success, response) = resp_queue.get(timeout=timeout)
+            remaining = None if deadline is None else max(0.0, deadline - time.monotonic())
+            (success, response) = resp_queue.get(timeout=remaining)
             if success:
                 return response
             elif isinstance(response, Exception):
@@ -236,10 +245,12 @@ class _BridgeConnection:
             try:
                 transport = Transport.connect(self._socket_type, self._peer_addr)
             except Exception as e:
+                self._connect_error = e
                 logger.error(f"Failed to connect to router: {e}")
                 self._stop_event.wait(_reconnect_delay)
                 continue
 
+            self._connect_error = None
             self._registered.clear()  # A new connection starts unknown to the router
             with self._transport_lock:
                 self._transport = transport
@@ -377,20 +388,19 @@ class _BridgeConnection:
         """Packs and sends a response; err is None or an [err_code, err_msg] pair."""
         try:
             # Don't wait for a reconnection: the requester's msgid belongs to the connection that carried it.
-            self._send_bytes(protocol.pack_response(msgid, err, response), wait_for_connection=False)
+            self._send_bytes(protocol.pack_response(msgid, err, response))
         except ConnectionError:
             pass  # Response sending is best-effort if connection drops while handling request.
         except Exception as e:  # e.g., msgpack encoding error
             logger.error(f"Failed to pack/send response: {e}")
 
-    def _send_bytes(self, packed_data: bytes, wait_for_connection: bool = True):
-        """Sends packed data. With wait_for_connection, a disconnected bridge is given a grace
-        period to reconnect before failing; otherwise it fails immediately.
+    def _send_bytes(self, packed_data: bytes, connect_timeout: float = 0.0):
+        """Sends packed data. A disconnected bridge is given connect_timeout seconds to be
+        reconnected by _conn_manager before the send fails with ConnectionError.
         """
-        if not self._is_connected_flag.is_set():
-            # Wait hoping for an auto-reconnection by _conn_manager.
-            if not wait_for_connection or not self._is_connected_flag.wait(timeout=_reconnect_delay):
-                raise ConnectionError("Not connected to router, send failed.")
+        if not self._is_connected_flag.wait(timeout=connect_timeout):
+            reason = self._connect_error
+            raise ConnectionError(f"Not connected to router: {reason}" if reason else "Not connected to router.")
 
         with self._transport_lock:
             transport = self._transport

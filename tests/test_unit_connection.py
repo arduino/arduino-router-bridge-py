@@ -91,6 +91,22 @@ class TestReconnection(UnitTest):
         self.assertEqual(len(attempts), 3)
         self.assertIn("Failed to connect to router", str(self.mock_logger.error.call_args))
 
+    def test_call_reports_why_the_router_is_unreachable(self):
+        """A call made while the router cannot be reached carries the reason of the last connection attempt."""
+        client = self.make_connection()
+
+        def missing_socket(*args):
+            client._stop_event.set()  # A single attempt
+            raise FileNotFoundError(2, "No such file or directory")
+
+        with patch("arduino.router_bridge.connection.Transport") as mock_transport_cls:
+            mock_transport_cls.connect.side_effect = missing_socket
+            client._connect()
+
+        with self.assertRaises(ConnectionError) as cm:
+            client.call("test_call", timeout=0)
+        self.assertIn("No such file or directory", str(cm.exception))
+
 
 class TestReadLoop(UnitTest):
     def test_read_loop_exits_on_unexpected_error(self):
@@ -188,7 +204,7 @@ class TestLockDiscipline(UnitTest):
 
         for _ in range(2):  # A second sender failing on the same transport finds it already dropped
             with self.assertRaises(ConnectionError):
-                client._send_bytes(b"payload", wait_for_connection=False)
+                client._send_bytes(b"payload")
 
         self.mock_logger.warning.assert_called_once()
         self.assertIn("Send stalled for 15.0s", self.mock_logger.warning.call_args[0][0])
