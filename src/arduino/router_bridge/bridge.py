@@ -121,7 +121,8 @@ class Bridge:
             RpcError: If the peer answers with an error, e.g. the method does not exist. It is a
                 ValueError carrying the peer's error ``code`` and ``message``.
             TimeoutError: If the call takes more time than the specified timeout.
-            ConnectionError: If the connection drops or is stopped while waiting.
+            ConnectionError: If the router is not reachable within the timeout (at most 3s),
+                or the connection drops or is stopped while waiting.
             RuntimeError: If invoked from a provided handler (nested calls are not
                 supported), or if the call fails unexpectedly.
 
