@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: MPL-2.0
 
 import time
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import msgpack
 from test_unit_common import UnitTest
@@ -21,15 +21,17 @@ class TestCoreFeatures(UnitTest):
         return client._send_bytes
 
     def test_initialization_default_address(self):
-        """The bridge targets the default router address when none is given."""
-        client = self.make_connection()
-        self.assertEqual(client._socket_type, "unix")
-        self.assertEqual(client._peer_addr, "/var/run/arduino-router.sock")
+        """The bridge targets the router's default location when no address is given."""
+        with patch("arduino.router_bridge.connection.default_address", return_value="unix:///tmp/default.sock"):
+            client = self.make_connection(address=None)
+            self.assertEqual(client.address, "unix:///tmp/default.sock")
 
-    def test_initialization_tcp(self):
-        client = self.make_connection(address="tcp://localhost:1234")
-        self.assertEqual(client._socket_type, "tcp")
-        self.assertEqual(client._peer_addr, ("localhost", 1234))
+    def test_initialization_explicit_address(self):
+        """An explicit address is used as given, the default locations are not looked up."""
+        with patch("arduino.router_bridge.connection.default_address") as mock_default_address:
+            client = self.make_connection(address="tcp://localhost:1234")
+            self.assertEqual(client.address, "tcp://localhost:1234")
+            mock_default_address.assert_not_called()
 
     def test_notify(self):
         """notify sends a correctly formatted msgpack notification without waiting for a response."""

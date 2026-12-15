@@ -76,7 +76,9 @@ except RpcError as e:
 
 ## Configuration
 
-The bridge connects to the Arduino RPC router at `unix:///var/run/arduino-router.sock` by default. Pass an `address` to the constructor to connect elsewhere.
+By default the bridge looks for the Arduino RPC router at `unix:///var/run/arduino-router/arduino-router.sock`, then at `unix:///var/run/arduino-router.sock`, and connects to the first that exists. The lookup runs on every connection attempt. Pass an `address` to the constructor to connect elsewhere; an explicit address is used as given.
+
+In a container, mount the `/var/run/arduino-router` folder and not a socket file: the router replaces its socket files on every start, so a mounted file stops working when the router restarts.
 
 `unix://<path>` is the standard transport. It is only available on Linux, where the router runs and manages the socket; constructing a bridge with a `unix://` address on a platform without unix socket support raises `ValueError`. `tcp://<host>:<port>` is meant for development and debugging only: it is unauthenticated and unencrypted (see the security model below), and by default the router does not expose it to external hosts.
 
@@ -85,7 +87,7 @@ Instances are independent: create one per router you need to talk to. How an ins
 ```python
 from arduino.router_bridge import Bridge
 
-bridge = Bridge()  # Uses the default address unix:///var/run/arduino-router.sock
+bridge = Bridge()  # Looks the router up at its default locations
 bridge.connect()
 ```
 

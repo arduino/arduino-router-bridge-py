@@ -5,6 +5,7 @@
 """Socket layer: address parsing and the Transport wrapping one established connection."""
 
 import logging
+import os
 import socket
 import struct
 import sys
@@ -14,6 +15,10 @@ from urllib.parse import urlparse
 logger = logging.getLogger(__name__)
 
 DEFAULT_ADDRESS = "unix:///var/run/arduino-router.sock"
+
+# Where the router is looked up, in order. A container that mounts the router's folder keeps reaching the
+# router across its restarts, one that mounts a socket file does not
+_DEFAULT_ADDRESSES = ("unix:///var/run/arduino-router/arduino-router.sock", DEFAULT_ADDRESS)
 
 _connect_timeout = 5.0  # Seconds, bounds a TCP connection attempt
 _send_timeout = 15.0  # Seconds, bounds a blocking send so a stalled peer cannot block the send path
@@ -52,6 +57,14 @@ def parse_address(address: str) -> tuple[str, str | tuple[str, int]]:
             f"Unsupported scheme '{urlparsed.scheme}' in address '{address}': "
             "expected unix://<path> or tcp://<host>:<port>."
         )
+
+
+def default_address() -> str:
+    """Returns the first default location the router has a socket at right now, the first one when it has none."""
+    for address in _DEFAULT_ADDRESSES:
+        if os.path.exists(urlparse(address).path):
+            return address
+    return _DEFAULT_ADDRESSES[0]
 
 
 def _send_timeout_option() -> bytes:

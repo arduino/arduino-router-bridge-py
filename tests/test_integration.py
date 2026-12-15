@@ -360,3 +360,109 @@ class TestIntegration(unittest.TestCase):
             client.call("some_method")
 
         self.assertIn("message size exceeds the limit", str(cm.exception))
+
+
+class TestDefaultAddress(unittest.TestCase):
+    """A bridge created without an address, against fake routers at the default locations."""
+
+    def setUp(self):
+        self.tmpdir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmpdir.cleanup)
+        self.folder_socket = os.path.join(self.tmpdir.name, "arduino-router", "arduino-router.sock")
+        self.run_socket = os.path.join(self.tmpdir.name, "arduino-router.sock")
+        os.makedirs(os.path.dirname(self.folder_socket))
+
+        for target, value in (
+            ("arduino.router_bridge.connection.logger", MagicMock()),
+            ("arduino.router_bridge.connection._reconnect_delay", 0.05),
+            (
+                "arduino.router_bridge.transport._DEFAULT_ADDRESSES",
+                (f"unix://{self.folder_socket}", f"unix://{self.run_socket}"),
+            ),
+        ):
+            patcher = patch(target, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+        self.bridge = Bridge()
+        self.addCleanup(self.bridge.disconnect)
+
+    def start_router(self, path, name):
+        """Starts a fake router at path that answers every call with its name; returns the function that stops it."""
+        server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        server.bind(path)
+        server.listen()
+        connections = []
+
+        def serve(conn):
+            unpacker = msgpack.Unpacker()
+            try:
+                while data := conn.recv(1024):
+                    unpacker.feed(data)
+                    for msg in unpacker:
+                        conn.sendall(msgpack.packb([1, msg[1], None, name]))
+            except OSError:
+                pass  # The router was stopped
+
+        def accept():
+            try:
+                while True:
+                    conn, _ = server.accept()
+                    connections.append(conn)
+                    threading.Thread(target=serve, args=(conn,), daemon=True).start()
+            except OSError:
+                pass  # The router was stopped
+
+        threading.Thread(target=accept, daemon=True).start()
+
+        def stop():
+            # shutdown() wakes the threads blocked on accept() and recv()
+            for sock in (server, *connections):
+                try:
+                    sock.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+                sock.close()
+            if os.path.exists(path):
+                os.remove(path)
+
+        self.addCleanup(stop)
+        return stop
+
+    def answering_router(self, timeout=3):
+        """Returns the name of the router answering the bridge, retrying while the bridge reconnects."""
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                return self.bridge.call("whoami", timeout=1)
+            except (ConnectionError, TimeoutError):
+                if time.monotonic() > deadline:
+                    raise
+                time.sleep(0.05)
+
+    def test_prefers_the_socket_in_the_router_folder(self):
+        self.start_router(self.run_socket, "/var/run")
+        self.start_router(self.folder_socket, "/var/run/arduino-router")
+
+        self.assertTrue(self.bridge.connect(timeout=2))
+        self.assertEqual(self.answering_router(), "/var/run/arduino-router")
+        self.assertEqual(self.bridge.address, f"unix://{self.folder_socket}")
+
+    def test_falls_back_to_the_socket_in_var_run(self):
+        self.start_router(self.run_socket, "/var/run")
+
+        self.assertTrue(self.bridge.connect(timeout=2))
+        self.assertEqual(self.answering_router(), "/var/run")
+        self.assertEqual(self.bridge.address, f"unix://{self.run_socket}")
+
+    def test_follows_the_router_to_its_folder_on_reconnection(self):
+        """A router that starts serving its folder while the bridge runs is found there, with no restart of the bridge."""
+        stop_router = self.start_router(self.run_socket, "/var/run")
+        self.assertTrue(self.bridge.connect(timeout=2))
+        self.assertEqual(self.answering_router(), "/var/run")
+
+        stop_router()
+        self.start_router(self.run_socket, "/var/run")
+        self.start_router(self.folder_socket, "/var/run/arduino-router")
+
+        self.assertEqual(self.answering_router(), "/var/run/arduino-router")
