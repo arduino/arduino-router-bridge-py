@@ -15,7 +15,7 @@ import msgpack
 from . import protocol
 from .dispatch import Dispatcher
 from .pending import PendingCalls
-from .transport import DEFAULT_ADDRESS, Transport, parse_address
+from .transport import DEFAULT_ADDRESS, Transport, default_address, parse_address
 
 logger = logging.getLogger(__name__)
 
@@ -31,11 +31,11 @@ class _BridgeConnection:
     """
 
     def __init__(
-        self, address: str = DEFAULT_ADDRESS, max_message_size: int = 1024 * 1024, max_pending_handlers: int = 1024
+        self, address: str | None = None, max_message_size: int = 1024 * 1024, max_pending_handlers: int = 1024
     ):
         """Creates a connection without connecting; see ``Bridge`` for the parameters."""
-        self.address = address
-        self._socket_type, self._peer_addr = parse_address(address)
+        self._address = address
+        parse_address(self.address)  # Rejects an unusable address here, not in the background
         self._max_message_size = max_message_size
 
         self._pending = PendingCalls()
@@ -51,6 +51,11 @@ class _BridgeConnection:
         self._connect_error = None  # Why the last connection attempt failed, reported to senders while disconnected
         self._stop_event = threading.Event()
         self._read_thread = None
+
+    @property
+    def address(self) -> str:
+        """The address a connection attempt made now would use: the given one, else the router's default location."""
+        return default_address() if self._address is None else self._address
 
     def start(self):
         """Starts the background loops; returns immediately, connecting and retrying in the background."""
@@ -243,7 +248,8 @@ class _BridgeConnection:
         """
         while not self._stop_event.is_set():
             try:
-                transport = Transport.connect(self._socket_type, self._peer_addr)
+                # Looked up on every attempt: the router's sockets can appear while we retry
+                transport = Transport.connect(*parse_address(self.address))
             except Exception as e:
                 self._connect_error = e
                 logger.error(f"Failed to connect to router: {e}")

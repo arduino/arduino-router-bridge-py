@@ -9,7 +9,6 @@ from collections.abc import Callable
 from typing import Any
 
 from .connection import _BridgeConnection
-from .transport import DEFAULT_ADDRESS
 
 
 class Bridge:
@@ -39,12 +38,14 @@ class Bridge:
     """
 
     def __init__(
-        self, address: str = DEFAULT_ADDRESS, max_message_size: int = 1024 * 1024, max_pending_handlers: int = 1024
+        self, address: str | None = None, max_message_size: int = 1024 * 1024, max_pending_handlers: int = 1024
     ):
         """Creates a bridge for the given router address without connecting.
 
         Args:
-            address (str): The router address, either "unix://<path>" or "tcp://<host>:<port>".
+            address (str, optional): The router address, either "unix://<path>" or "tcp://<host>:<port>".
+                If None, the router is looked up at ``/var/run/arduino-router/arduino-router.sock``,
+                then at ``/var/run/arduino-router.sock``: the first that exists is used.
             max_message_size (int): Maximum size in bytes of a single incoming message; the
                 connection is dropped and re-established when the peer exceeds it. Defaults to 1 MiB.
             max_pending_handlers (int): Maximum number of queued handler executions; further
@@ -61,7 +62,8 @@ class Bridge:
 
     @property
     def address(self) -> str:
-        """The router address this bridge points to."""
+        """The router address this bridge points to. Without an explicit address, the default
+        location the router has a socket at right now."""
         return self._connection.address
 
     def connect(self, timeout: float | None = None) -> bool:

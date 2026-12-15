@@ -2,17 +2,21 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
+import os
 import socket
+import tempfile
 import threading
 import time
 import unittest
 from unittest.mock import MagicMock, patch
 
 from arduino.router_bridge.transport import (
+    _DEFAULT_ADDRESSES,
     DEFAULT_ADDRESS,
     Transport,
     _configure_tcp_keepalive,
     _keepalive_idle,
+    default_address,
     parse_address,
 )
 
@@ -25,9 +29,44 @@ class TransportTest(unittest.TestCase):
         self.addCleanup(logger_patcher.stop)
 
 
+class TestDefaultAddress(TransportTest):
+    def setUp(self):
+        """Stands two temporary paths in for the router's default locations."""
+        super().setUp()
+        tmpdir = tempfile.TemporaryDirectory()
+        self.addCleanup(tmpdir.cleanup)
+        self.folder_socket = os.path.join(tmpdir.name, "arduino-router", "arduino-router.sock")
+        self.run_socket = os.path.join(tmpdir.name, "arduino-router.sock")
+        self.folder_address = f"unix://{self.folder_socket}"
+        self.run_address = f"unix://{self.run_socket}"
+        patcher = patch("arduino.router_bridge.transport._DEFAULT_ADDRESSES", (self.folder_address, self.run_address))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def create(self, path):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        open(path, "w").close()
+
+    def test_prefers_the_socket_in_the_router_folder(self):
+        self.create(self.folder_socket)
+        self.create(self.run_socket)
+        self.assertEqual(default_address(), self.folder_address)
+
+    def test_falls_back_to_the_socket_in_var_run(self):
+        self.create(self.run_socket)
+        self.assertEqual(default_address(), self.run_address)
+
+    def test_targets_the_router_folder_when_no_socket_exists(self):
+        self.assertEqual(default_address(), self.folder_address)
+
+
 class TestParseAddress(TransportTest):
     def test_default_address(self):
         self.assertEqual(parse_address(DEFAULT_ADDRESS), ("unix", "/var/run/arduino-router.sock"))
+
+    def test_default_locations(self):
+        """The router is looked up in its own folder first, then in /var/run."""
+        self.assertEqual(_DEFAULT_ADDRESSES, ("unix:///var/run/arduino-router/arduino-router.sock", DEFAULT_ADDRESS))
 
     def test_unix_address(self):
         self.assertEqual(parse_address("unix:///tmp/test.sock"), ("unix", "/tmp/test.sock"))
